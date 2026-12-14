@@ -1,0 +1,894 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AGF · GfK Delta — Audience Data Reconciliation</title>
+
+<!-- Fonts (fall back to system fonts automatically when offline) -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+
+<!-- Local Excel reader (vendored — no internet required) -->
+<script src="lib/xlsx.full.min.js"></script>
+
+<style>
+/* =========================================================================
+   DESIGN TOKENS
+   Palette: cool "control-room" light workspace, indigo signal accent,
+   green = increase, red = decrease, amber = the biggest mover.
+   Type: Space Grotesk for UI, JetBrains Mono for all numeric readouts
+   (monospaced figures line up like an instrument panel — fits measurement).
+   ========================================================================= */
+:root{
+  --bg:#EAEEF3;
+  --surface:#FFFFFF;
+  --surface-2:#F5F8FC;
+  --ink:#0E1621;
+  --ink-soft:#33414F;
+  --muted:#647688;
+  --line:#DBE3EC;
+  --line-strong:#C3CEDA;
+  --accent:#4F46E5;
+  --accent-soft:#EEF0FE;
+  --up:#0E9F6E;
+  --up-soft:#E6F6F0;
+  --down:#E5484D;
+  --down-soft:#FCEBEC;
+  --flat:#8A99A8;
+  --attn:#E8830C;
+  --attn-soft:#FDF1E3;
+  --font-ui:'Space Grotesk',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;
+  --font-mono:'JetBrains Mono',ui-monospace,'SF Mono','Cascadia Code',Menlo,Consolas,monospace;
+  --radius:14px;
+  --shadow:0 1px 2px rgba(14,22,33,.04),0 8px 24px rgba(14,22,33,.06);
+}
+
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{
+  font-family:var(--font-ui);
+  background:var(--bg);
+  color:var(--ink);
+  line-height:1.5;
+  -webkit-font-smoothing:antialiased;
+  padding-bottom:80px;
+}
+.wrap{max-width:1120px;margin:0 auto;padding:0 22px}
+
+/* ---------- Top bar ---------- */
+.topbar{
+  position:sticky;top:0;z-index:40;
+  background:rgba(234,238,243,.85);
+  backdrop-filter:blur(10px);
+  border-bottom:1px solid var(--line);
+}
+.topbar-inner{display:flex;align-items:center;gap:14px;height:60px}
+.logo{display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:-.01em}
+.logo .delta{
+  font-family:var(--font-mono);font-weight:700;font-size:20px;color:var(--accent);
+  width:32px;height:32px;display:grid;place-items:center;background:var(--accent-soft);
+  border-radius:9px;
+}
+.logo b{font-size:16px}
+.logo span{color:var(--muted);font-weight:500}
+.chip{
+  font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;
+  color:var(--accent);background:var(--accent-soft);padding:4px 9px;border-radius:20px;
+}
+.spacer{flex:1}
+.btn-ghost{
+  font-family:var(--font-ui);font-size:13px;font-weight:600;color:var(--ink-soft);
+  background:transparent;border:1px solid var(--line-strong);border-radius:9px;
+  padding:8px 13px;cursor:pointer;transition:.15s;
+}
+.btn-ghost:hover{background:var(--surface);border-color:var(--muted)}
+
+/* ---------- Hero ---------- */
+.hero{padding:40px 0 26px}
+.eyebrow{
+  font-size:12px;font-weight:600;letter-spacing:.09em;text-transform:uppercase;
+  color:var(--muted);margin-bottom:12px;
+}
+.hero h1{
+  font-size:clamp(30px,5vw,46px);line-height:1.04;letter-spacing:-.03em;font-weight:700;
+  max-width:16ch;
+}
+.hero h1 em{font-style:normal;color:var(--accent)}
+.hero p{margin-top:16px;max-width:60ch;color:var(--ink-soft);font-size:16px}
+.hero-metrics{display:flex;gap:26px;margin-top:26px;flex-wrap:wrap}
+.hm{display:flex;flex-direction:column;gap:2px}
+.hm .v{font-family:var(--font-mono);font-size:24px;font-weight:700;letter-spacing:-.02em}
+.hm .l{font-size:12px;color:var(--muted)}
+.hm .v.good{color:var(--up)}
+
+/* ---------- Section scaffolding ---------- */
+.section{padding:26px 0}
+.section-head{display:flex;align-items:baseline;gap:12px;margin-bottom:16px}
+.step-no{
+  font-family:var(--font-mono);font-size:12px;font-weight:700;color:var(--accent);
+  border:1px solid var(--line-strong);border-radius:7px;padding:3px 8px;
+}
+.section-head h2{font-size:19px;font-weight:600;letter-spacing:-.01em}
+.section-head p{color:var(--muted);font-size:13px;margin-left:auto;max-width:46ch;text-align:right}
+
+/* ---------- Upload ---------- */
+.uploads{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.drop{
+  background:var(--surface);border:1.5px dashed var(--line-strong);border-radius:var(--radius);
+  padding:24px;text-align:center;cursor:pointer;transition:.15s;position:relative;min-height:150px;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;
+}
+.drop:hover{border-color:var(--accent);background:var(--surface-2)}
+.drop.dragover{border-color:var(--accent);background:var(--accent-soft)}
+.drop.loaded{border-style:solid;border-color:var(--up);background:var(--up-soft)}
+.drop .tag{
+  font-size:11px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);
+}
+.drop.loaded .tag{color:var(--up)}
+.drop .icon{font-family:var(--font-mono);font-size:26px;font-weight:700;color:var(--line-strong)}
+.drop.loaded .icon{color:var(--up)}
+.drop .fname{font-family:var(--font-mono);font-size:13px;font-weight:500;word-break:break-all}
+.drop .hint{font-size:12px;color:var(--muted)}
+.drop .meta{font-family:var(--font-mono);font-size:12px;color:var(--up);font-weight:500}
+.upload-actions{display:flex;gap:12px;align-items:center;margin-top:16px;flex-wrap:wrap}
+.btn{
+  font-family:var(--font-ui);font-size:14px;font-weight:600;color:#fff;background:var(--accent);
+  border:none;border-radius:10px;padding:11px 18px;cursor:pointer;transition:.15s;
+}
+.btn:hover{background:#4038c9}
+.btn:disabled{background:var(--line-strong);cursor:not-allowed}
+.btn-sample{background:var(--surface);color:var(--accent);border:1px solid var(--accent)}
+.btn-sample:hover{background:var(--accent-soft)}
+.note{font-size:12px;color:var(--muted)}
+
+/* ---------- Config ---------- */
+#configSection{display:none}
+.config{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:20px;box-shadow:var(--shadow)}
+.config-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.field label{display:block;font-size:12px;font-weight:600;color:var(--ink-soft);margin-bottom:6px}
+.field select{
+  width:100%;font-family:var(--font-mono);font-size:13px;color:var(--ink);
+  background:var(--surface-2);border:1px solid var(--line-strong);border-radius:9px;padding:9px 11px;
+}
+.keycols{display:flex;flex-wrap:wrap;gap:8px;margin-top:2px}
+.keycol{
+  font-family:var(--font-mono);font-size:12px;padding:6px 11px;border-radius:20px;cursor:pointer;
+  border:1px solid var(--line-strong);background:var(--surface-2);color:var(--muted);user-select:none;transition:.12s;
+}
+.keycol.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent);font-weight:600}
+.config-foot{display:flex;align-items:center;gap:14px;margin-top:18px;flex-wrap:wrap}
+
+/* ---------- Console (automation pipeline) ---------- */
+#consoleSection{display:none}
+.console{
+  background:var(--ink);border-radius:var(--radius);padding:22px 24px;color:#C9D4E0;
+  font-family:var(--font-mono);box-shadow:var(--shadow);
+}
+.console-title{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#6B7B8D;margin-bottom:14px}
+.pipe{display:flex;flex-direction:column;gap:2px}
+.pstep{display:flex;align-items:center;gap:12px;padding:7px 0;font-size:13px;opacity:.35;transition:.3s}
+.pstep .dot{width:9px;height:9px;border-radius:50%;background:#3A4A5C;flex-shrink:0}
+.pstep .st{color:#5E6E80;margin-left:auto;font-size:12px}
+.pstep.run{opacity:1}
+.pstep.run .dot{background:var(--attn);box-shadow:0 0 0 4px rgba(232,131,12,.18)}
+.pstep.run .st{color:var(--attn)}
+.pstep.done{opacity:1}
+.pstep.done .dot{background:var(--up)}
+.pstep.done .st{color:var(--up)}
+
+/* ---------- Results ---------- */
+#resultsSection{display:none}
+.readout{
+  background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);
+  padding:26px;box-shadow:var(--shadow);display:grid;grid-template-columns:1.1fr 1fr;gap:26px;align-items:center;
+}
+.readout .big{display:flex;flex-direction:column;gap:6px}
+.readout .big .lbl{font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.readout .big .num{font-family:var(--font-mono);font-size:52px;font-weight:700;letter-spacing:-.03em;line-height:1;display:flex;align-items:center;gap:12px}
+.readout .big .num.up{color:var(--up)}
+.readout .big .num.down{color:var(--down)}
+.arrow{font-size:34px}
+.readout .big .sub{font-family:var(--font-mono);font-size:13px;color:var(--muted)}
+.readout .stats{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.stat{background:var(--surface-2);border:1px solid var(--line);border-radius:11px;padding:14px}
+.stat .v{font-family:var(--font-mono);font-size:22px;font-weight:700;letter-spacing:-.02em}
+.stat .l{font-size:11px;color:var(--muted);margin-top:2px}
+.stat.added .v{color:var(--up)} .stat.removed .v{color:var(--down)} .stat.changed .v{color:var(--accent)}
+
+.cards2{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:16px}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:20px;box-shadow:var(--shadow)}
+.panel h3{font-size:14px;font-weight:600;margin-bottom:4px}
+.panel .psub{font-size:12px;color:var(--muted);margin-bottom:16px}
+
+/* diverging bar chart */
+.chart{display:flex;flex-direction:column;gap:11px}
+.bar-row{display:grid;grid-template-columns:118px 1fr 74px;align-items:center;gap:10px;font-size:12px}
+.bar-row .name{font-weight:500;color:var(--ink-soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bar-track{position:relative;height:20px;background:var(--surface-2);border-radius:5px;overflow:hidden}
+.bar-mid{position:absolute;left:50%;top:0;bottom:0;width:1px;background:var(--line-strong)}
+.bar-fill{position:absolute;top:3px;bottom:3px;border-radius:4px;transition:width .6s cubic-bezier(.2,.8,.2,1)}
+.bar-fill.up{background:var(--up)} .bar-fill.down{background:var(--down)}
+.bar-val{font-family:var(--font-mono);font-weight:600;text-align:right}
+.bar-val.up{color:var(--up)} .bar-val.down{color:var(--down)}
+
+/* spotlight */
+.spotlight{
+  background:linear-gradient(135deg,var(--attn-soft),var(--surface));
+  border:1px solid #F0D3A8;border-radius:var(--radius);padding:22px 24px;box-shadow:var(--shadow);margin-top:16px;
+  display:flex;align-items:center;gap:22px;flex-wrap:wrap;
+}
+.spot-badge{
+  font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--attn);
+  background:#fff;border:1px solid #F0D3A8;padding:5px 11px;border-radius:20px;
+}
+.spot-main{flex:1;min-width:220px}
+.spot-main .t{font-size:19px;font-weight:600;letter-spacing:-.01em}
+.spot-main .c{font-size:13px;color:var(--muted);margin-top:2px}
+.spot-fig{display:flex;align-items:center;gap:18px;font-family:var(--font-mono)}
+.spot-fig .pc{text-align:center}
+.spot-fig .pc .n{font-size:20px;font-weight:700}
+.spot-fig .pc .k{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+.spot-fig .to{color:var(--line-strong);font-size:20px}
+.spot-fig .dv{font-size:26px;font-weight:700}
+.spot-fig .dv.up{color:var(--up)} .spot-fig .dv.down{color:var(--down)}
+
+/* table */
+.table-tools{display:flex;gap:10px;align-items:center;margin:20px 0 12px;flex-wrap:wrap}
+.table-tools input{
+  font-family:var(--font-ui);font-size:13px;padding:9px 12px;border:1px solid var(--line-strong);
+  border-radius:9px;background:var(--surface);min-width:220px;flex:1;
+}
+.fchip{font-size:12px;font-weight:600;padding:6px 12px;border-radius:20px;border:1px solid var(--line-strong);background:var(--surface);color:var(--muted);cursor:pointer;transition:.12s}
+.fchip.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.table-scroll{overflow:auto;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);box-shadow:var(--shadow)}
+table{width:100%;border-collapse:collapse;font-size:13px}
+thead th{
+  text-align:left;font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);
+  padding:12px 14px;border-bottom:1px solid var(--line);background:var(--surface-2);position:sticky;top:0;cursor:pointer;white-space:nowrap;
+}
+thead th.num,tbody td.num{text-align:right;font-family:var(--font-mono)}
+tbody td{padding:11px 14px;border-bottom:1px solid var(--line)}
+tbody tr:last-child td{border-bottom:none}
+tbody tr:hover{background:var(--surface-2)}
+.pill{font-size:11px;font-weight:600;padding:3px 9px;border-radius:20px}
+.pill.changed{background:var(--accent-soft);color:var(--accent)}
+.pill.added{background:var(--up-soft);color:var(--up)}
+.pill.removed{background:var(--down-soft);color:var(--down)}
+.pill.unchanged{background:var(--surface-2);color:var(--flat)}
+td .d-up{color:var(--up);font-weight:600}
+td .d-down{color:var(--down);font-weight:600}
+td .d-flat{color:var(--flat)}
+
+.export-row{display:flex;justify-content:flex-end;margin-top:16px}
+
+/* alerts */
+.alert{background:var(--down-soft);border:1px solid #F3C4C6;color:#9B2C2F;padding:12px 16px;border-radius:10px;font-size:13px;margin-top:12px;display:none}
+
+footer{margin-top:50px;padding:24px 0;border-top:1px solid var(--line);color:var(--muted);font-size:12px}
+
+@media(max-width:820px){
+  .uploads,.config-grid,.readout,.cards2{grid-template-columns:1fr}
+  .readout .stats{grid-template-columns:1fr 1fr}
+  .section-head p{display:none}
+}
+</style>
+</head>
+<body>
+
+<!-- ======================= TOP BAR ======================= -->
+<div class="topbar"><div class="wrap topbar-inner">
+  <div class="logo"><span class="delta">Δ</span><b>GfK&nbsp;Delta</b><span>Audience&nbsp;Reconciliation</span></div>
+  <span class="chip">Audience Measurement</span>
+  <div class="spacer"></div>
+  <button class="btn-ghost" id="resetBtn">Reset</button>
+</div></div>
+
+<!-- ======================= HERO ======================= -->
+<header class="hero"><div class="wrap">
+  <div class="eyebrow">AGF · GfK · Day-over-Day Analysis</div>
+  <h1>Yesterday vs. today, reconciled in <em>seconds.</em></h1>
+  <p>Drop in two days of GfK audience exports. The tool removes duplicates, matches every program,
+     computes the change in viewership, and names the single channel and program driving the biggest shift —
+     the work that used to take about 40 minutes by hand.</p>
+  <div class="hero-metrics">
+    <div class="hm"><span class="v">~40 min</span><span class="l">Manual process today</span></div>
+    <div class="hm"><span class="v good">~10 min</span><span class="l">With automation</span></div>
+    <div class="hm"><span class="v good">75%</span><span class="l">Less time per report</span></div>
+    <div class="hm"><span class="v good">2% → 1%</span><span class="l">Target error rate</span></div>
+  </div>
+</div></header>
+
+<!-- ======================= 1. LOAD ======================= -->
+<section class="section"><div class="wrap">
+  <div class="section-head">
+    <span class="step-no">01</span><h2>Load the two exports</h2>
+    <p>Previous day and current day, straight from Spotfire. CSV or Excel.</p>
+  </div>
+  <div class="uploads">
+    <div class="drop" id="dropPrev" data-slot="prev">
+      <span class="tag">Previous day</span>
+      <span class="icon">＋</span>
+      <span class="hint">Click or drop the earlier export</span>
+    </div>
+    <div class="drop" id="dropCurr" data-slot="curr">
+      <span class="tag">Current day</span>
+      <span class="icon">＋</span>
+      <span class="hint">Click or drop today's export</span>
+    </div>
+  </div>
+  <input type="file" id="filePrev" accept=".csv,.xlsx,.xls" hidden>
+  <input type="file" id="fileCurr" accept=".csv,.xlsx,.xls" hidden>
+  <div class="upload-actions">
+    <button class="btn btn-sample" id="sampleBtn">Load sample data</button>
+    <span class="note">No files handy? Load a realistic two-day sample to see the full flow.</span>
+  </div>
+  <div class="alert" id="loadAlert"></div>
+</div></section>
+
+<!-- ======================= 2. CONFIGURE ======================= -->
+<section class="section" id="configSection"><div class="wrap">
+  <div class="section-head">
+    <span class="step-no">02</span><h2>Confirm what to compare</h2>
+    <p>Auto-detected from your columns. Change any of it if needed.</p>
+  </div>
+  <div class="config">
+    <div class="config-grid">
+      <div class="field">
+        <label for="metricSel">Metric to compare (the number that matters)</label>
+        <select id="metricSel"></select>
+      </div>
+      <div class="field">
+        <label for="channelSel">Channel column (for attribution)</label>
+        <select id="channelSel"></select>
+      </div>
+    </div>
+    <div class="field" style="margin-top:18px">
+      <label>Match rows by these columns (the "identity" of a record)</label>
+      <div class="keycols" id="keyCols"></div>
+    </div>
+    <div class="config-foot">
+      <button class="btn" id="runBtn">Run analysis</button>
+      <span class="note" id="configNote"></span>
+    </div>
+  </div>
+</div></section>
+
+<!-- ======================= 3. AUTOMATION CONSOLE ======================= -->
+<section class="section" id="consoleSection"><div class="wrap">
+  <div class="section-head">
+    <span class="step-no">03</span><h2>Automated pipeline</h2>
+    <p>Each step below replaces a manual step in the old 40-minute process.</p>
+  </div>
+  <div class="console">
+    <div class="console-title">Reconciliation run</div>
+    <div class="pipe" id="pipe"></div>
+  </div>
+</div></section>
+
+<!-- ======================= 4. RESULTS ======================= -->
+<section class="section" id="resultsSection"><div class="wrap">
+  <div class="section-head">
+    <span class="step-no">04</span><h2>What changed, and who drove it</h2>
+    <p>The answer the analyst needs, ready to read.</p>
+  </div>
+
+  <!-- headline readout -->
+  <div class="readout">
+    <div class="big">
+      <span class="lbl" id="roLabel">Net change in total viewers</span>
+      <span class="num" id="roNum">—</span>
+      <span class="sub" id="roSub"></span>
+    </div>
+    <div class="stats">
+      <div class="stat changed"><div class="v" id="stChanged">—</div><div class="l">Records changed</div></div>
+      <div class="stat added"><div class="v" id="stAdded">—</div><div class="l">New records</div></div>
+      <div class="stat removed"><div class="v" id="stRemoved">—</div><div class="l">Dropped records</div></div>
+      <div class="stat"><div class="v" id="stDupes">—</div><div class="l">Duplicates removed</div></div>
+    </div>
+  </div>
+
+  <!-- spotlight: biggest mover -->
+  <div class="spotlight" id="spotlight"></div>
+
+  <!-- two charts -->
+  <div class="cards2">
+    <div class="panel">
+      <h3>Top contributors to the difference</h3>
+      <div class="psub">The individual programs moving the total the most.</div>
+      <div class="chart" id="chartContrib"></div>
+    </div>
+    <div class="panel">
+      <h3>Movement by channel</h3>
+      <div class="psub">Net change in the metric, summed per channel.</div>
+      <div class="chart" id="chartChannel"></div>
+    </div>
+  </div>
+
+  <!-- table -->
+  <div class="section-head" style="margin-top:34px">
+    <span class="step-no">05</span><h2>Full comparison</h2>
+    <p>Every matched record, searchable and sortable.</p>
+  </div>
+  <div class="table-tools">
+    <input type="text" id="search" placeholder="Search channel or program…">
+    <span class="fchip on" data-f="all">All</span>
+    <span class="fchip" data-f="changed">Changed</span>
+    <span class="fchip" data-f="added">Added</span>
+    <span class="fchip" data-f="removed">Removed</span>
+  </div>
+  <div class="table-scroll">
+    <table id="table">
+      <thead><tr id="thead"></tr></thead>
+      <tbody id="tbody"></tbody>
+    </table>
+  </div>
+  <div class="export-row"><button class="btn" id="exportBtn">Download report (CSV)</button></div>
+</div></section>
+
+<footer><div class="wrap">
+  AGF · GfK Delta — a hackathon prototype for the Audience Measurement team. Runs entirely in your browser; no data leaves this machine.
+</div></footer>
+
+<script>
+/* =========================================================================
+   AGF · GfK DELTA — application logic
+   Sections:  A) sample data   B) parsing   C) column detection
+              D) analysis pipeline   E) rendering   F) UI wiring
+   Everything runs locally in the browser. No server, no upload.
+   ========================================================================= */
+
+/* ---------- A) EMBEDDED SAMPLE DATA (so "Load sample" works offline) ------ */
+const SAMPLE_PREV = `Channel,Program,Daypart,Date,Viewers_000,Rating_Pct,Market_Share_Pct
+ARD,Tagesschau,Evening,2026-08-05,4850,6.9,21.4
+ARD,Sportschau,Afternoon,2026-08-05,2100,3.0,14.1
+ARD,Brisant,Daytime,2026-08-05,1320,1.9,12.8
+Das Erste,Tatort,Primetime,2026-08-05,7800,11.1,27.6
+ZDF,heute,Evening,2026-08-05,4020,5.7,18.2
+ZDF,heute-journal,Late,2026-08-05,2560,3.6,16.9
+ZDF,Der Bergdoktor,Primetime,2026-08-05,5400,7.7,19.8
+RTL,RTL Aktuell,Evening,2026-08-05,2980,4.2,13.5
+RTL,GZSZ,Access,2026-08-05,3120,4.4,15.1
+RTL,GZSZ,Access,2026-08-05,3120,4.4,15.1
+RTL,Bauer sucht Frau,Primetime,2026-08-05,3200,4.6,11.9
+SAT.1,SAT.1 Nachrichten,Evening,2026-08-05,1180,1.7,5.3
+SAT.1,Navy CIS,Primetime,2026-08-05,1650,2.3,6.1
+ProSieben,Galileo,Access,2026-08-05,1540,2.2,7.4
+ProSieben,TV total,Late,2026-08-05,1400,2.0,9.2
+VOX,Das perfekte Dinner,Access,2026-08-05,1290,1.8,6.2
+RTLZWEI,Berlin - Tag & Nacht,Access,2026-08-05,860,1.2,4.1
+ZDFneo,Wilsberg,Primetime,2026-08-05,980,1.4,3.6
+kabel eins,Achtung Kontrolle,Daytime,2026-08-05,420,0.6,3.9`;
+
+const SAMPLE_CURR = `Channel,Program,Daypart,Date,Viewers_000,Rating_Pct,Market_Share_Pct
+ARD,Tagesschau,Evening,2026-08-06,4910,7.0,21.6
+ARD,Sportschau,Afternoon,2026-08-06,2075,3.0,14.0
+ARD,Brisant,Daytime,2026-08-06,1360,1.9,13.0
+Das Erste,Tatort,Primetime,2026-08-06,8100,11.5,28.3
+ZDF,heute,Evening,2026-08-06,3990,5.7,18.0
+ZDF,heute-journal,Late,2026-08-06,2610,3.7,17.2
+ZDF,Der Bergdoktor,Primetime,2026-08-06,5250,7.5,19.3
+RTL,RTL Aktuell,Evening,2026-08-06,3050,4.3,13.8
+RTL,GZSZ,Access,2026-08-06,3180,4.5,15.3
+RTL,Bauer sucht Frau,Primetime,2026-08-06,5500,7.9,19.9
+SAT.1,SAT.1 Nachrichten,Evening,2026-08-06,1155,1.6,5.2
+SAT.1,Navy CIS,Primetime,2026-08-06,1590,2.3,5.9
+ProSieben,Galileo,Access,2026-08-06,1495,2.1,7.2
+ProSieben,Galileo,Access,2026-08-06,1495,2.1,7.2
+ProSieben,TV total,Late,2026-08-06,1180,1.7,7.8
+ProSieben,The Voice of Germany,Primetime,2026-08-06,2100,3.0,7.6
+VOX,Das perfekte Dinner,Access,2026-08-06,1265,1.8,6.1
+VOX,Kitchen Impossible,Primetime,2026-08-06,1350,1.9,4.9
+RTLZWEI,Berlin - Tag & Nacht,Access,2026-08-06,845,1.2,4.0`;
+
+/* ---------- app state ---------- */
+const state = { prev:null, curr:null, cols:[], numeric:[], text:[], result:null, tfilter:'all', sortKey:'absDelta', sortDir:-1 };
+
+/* ---------- B) PARSING -------------------------------------------------- */
+// Minimal, robust CSV parser: handles quoted fields, commas, escaped quotes.
+function parseCSV(text){
+  const rows=[]; let field='', row=[], inQ=false;
+  for(let i=0;i<text.length;i++){
+    const c=text[i];
+    if(inQ){
+      if(c==='"'){ if(text[i+1]==='"'){field+='"';i++;} else inQ=false; }
+      else field+=c;
+    }else{
+      if(c==='"') inQ=true;
+      else if(c===',') { row.push(field); field=''; }
+      else if(c==='\n'){ row.push(field); rows.push(row); row=[]; field=''; }
+      else if(c==='\r'){ /* skip */ }
+      else field+=c;
+    }
+  }
+  if(field.length||row.length){ row.push(field); rows.push(row); }
+  if(!rows.length) return {headers:[],rows:[]};
+  const headers=rows[0].map(h=>h.trim());
+  const data=rows.slice(1)
+    .filter(r=>r.some(x=>String(x).trim()!==''))
+    .map(r=>{const o={};headers.forEach((h,i)=>o[h]=(r[i]??'').trim());return o;});
+  return {headers,rows:data};
+}
+
+// Excel via SheetJS (vendored locally). Returns same {headers, rows} shape.
+function parseExcel(arrayBuffer){
+  const wb = XLSX.read(arrayBuffer,{type:'array'});
+  const ws = wb.Sheets[wb.SheetNames[0]];
+  const arr = XLSX.utils.sheet_to_json(ws,{header:1,defval:''});
+  if(!arr.length) return {headers:[],rows:[]};
+  const headers = arr[0].map(h=>String(h).trim());
+  const rows = arr.slice(1)
+    .filter(r=>r.some(x=>String(x).trim()!==''))
+    .map(r=>{const o={};headers.forEach((h,i)=>o[h]=String(r[i]??'').trim());return o;});
+  return {headers,rows};
+}
+
+// Number parser tolerant of %, spaces, and German/English thousands+decimals.
+function parseNum(v){
+  if(v==null) return NaN;
+  let s=String(v).trim().replace(/\s/g,'').replace(/%/g,'');
+  if(s==='') return NaN;
+  const hasC=s.includes(','), hasD=s.includes('.');
+  if(hasC&&hasD){
+    if(s.lastIndexOf(',')>s.lastIndexOf('.')) s=s.replace(/\./g,'').replace(',','.'); // 1.234,56
+    else s=s.replace(/,/g,'');                                                          // 1,234.56
+  }else if(hasC){
+    const p=s.split(',');
+    s=(p.length===2 && p[1].length!==3)? s.replace(',','.') : s.replace(/,/g,'');
+  }
+  const n=Number(s); return Number.isNaN(n)?NaN:n;
+}
+
+/* ---------- C) COLUMN DETECTION ---------------------------------------- */
+function detectColumns(headers, rows){
+  const sample = rows.slice(0,60);
+  const numeric=[], text=[], date=[];
+  for(const h of headers){
+    let num=0,dat=0,tot=0;
+    for(const r of sample){
+      const v=r[h]; if(v===''||v==null) continue; tot++;
+      if(/^\d{4}-\d{1,2}-\d{1,2}/.test(v)||/^\d{1,2}[./]\d{1,2}[./]\d{2,4}/.test(v)) dat++;
+      else if(!Number.isNaN(parseNum(v))) num++;
+    }
+    if(tot===0){text.push(h);continue;}
+    if(dat/tot>=0.6) date.push(h);
+    else if(num/tot>=0.8) numeric.push(h);
+    else text.push(h);
+  }
+  return {numeric,text,date};
+}
+function guessMetric(numeric,rows){
+  const kw=/viewer|reichweite|zuschauer|impress|grp|audience|rating|share|marktanteil/i;
+  const named=numeric.find(h=>kw.test(h));
+  if(named) return named;
+  // else the numeric column with the largest average magnitude
+  let best=numeric[0],bestAvg=-1;
+  for(const h of numeric){
+    let s=0,c=0; for(const r of rows){const n=parseNum(r[h]); if(!Number.isNaN(n)){s+=Math.abs(n);c++;}}
+    const avg=c?s/c:0; if(avg>bestAvg){bestAvg=avg;best=h;}
+  }
+  return best;
+}
+function guessChannel(text){
+  const kw=/channel|sender|station|network|kanal|broadcaster/i;
+  return text.find(h=>kw.test(h)) || text[0];
+}
+
+/* ---------- D) ANALYSIS PIPELINE --------------------------------------- */
+function dedupe(rows){
+  const seen=new Set(); const out=[]; let removed=0;
+  for(const r of rows){ const sig=JSON.stringify(r); if(seen.has(sig)){removed++;} else {seen.add(sig);out.push(r);} }
+  return {rows:out,removed};
+}
+const keyOf=(r,keyCols)=>keyCols.map(c=>String(r[c]??'').trim()).join('  ·  ');
+
+function aggregate(rows,keyCols,metric,channelCol){
+  const map=new Map();
+  for(const r of rows){
+    const k=keyOf(r,keyCols); const v=parseNum(r[metric])||0;
+    if(map.has(k)) map.get(k).value+=v;
+    else map.set(k,{key:k,value:v,channel:String(r[channelCol]??'').trim(),row:r});
+  }
+  return map;
+}
+
+function runAnalysis(prev,curr,cfg){
+  const {metric,channelCol,keyCols}=cfg;
+  const dp=dedupe(prev.rows), dc=dedupe(curr.rows);
+  const mapP=aggregate(dp.rows,keyCols,metric,channelCol);
+  const mapC=aggregate(dc.rows,keyCols,metric,channelCol);
+
+  const keys=new Set([...mapP.keys(),...mapC.keys()]);
+  const recs=[];
+  for(const k of keys){
+    const p=mapP.get(k),c=mapC.get(k);
+    const prevVal=p?p.value:0, currVal=c?c.value:0, delta=currVal-prevVal;
+    let status; if(p&&c) status=(delta===0?'unchanged':'changed'); else status=c?'added':'removed';
+    recs.push({key:k, channel:(c?c.channel:p.channel), keyCols,
+               prevVal,currVal,delta,absDelta:Math.abs(delta),status});
+  }
+
+  const prevTotal=[...mapP.values()].reduce((s,x)=>s+x.value,0);
+  const currTotal=[...mapC.values()].reduce((s,x)=>s+x.value,0);
+  const netChange=currTotal-prevTotal;
+  const totalAbs=recs.reduce((s,x)=>s+x.absDelta,0)||1;
+
+  // per-record share of total movement
+  recs.forEach(r=>r.share=r.absDelta/totalAbs*100);
+
+  // by-channel aggregation
+  const chMap=new Map();
+  for(const r of recs){
+    if(!chMap.has(r.channel)) chMap.set(r.channel,{channel:r.channel,net:0,abs:0});
+    const o=chMap.get(r.channel); o.net+=r.delta; o.abs+=r.absDelta;
+  }
+  const channels=[...chMap.values()].sort((a,b)=>b.abs-a.abs);
+
+  const contributors=[...recs].filter(r=>r.absDelta>0).sort((a,b)=>b.absDelta-a.absDelta);
+
+  return {
+    recs, contributors, channels,
+    prevTotal, currTotal, netChange, totalAbs,
+    dupesRemoved: dp.removed+dc.removed,
+    counts:{
+      changed: recs.filter(r=>r.status==='changed').length,
+      added:   recs.filter(r=>r.status==='added').length,
+      removed: recs.filter(r=>r.status==='removed').length,
+      unchanged: recs.filter(r=>r.status==='unchanged').length,
+    },
+    cfg, topChannel: channels[0], topMover: contributors[0]
+  };
+}
+
+/* ---------- E) RENDERING ----------------------------------------------- */
+const fmt=n=>{const r=Math.round(n); return (r<0?'−':'')+Math.abs(r).toLocaleString('en-US');};
+const fmtSigned=n=>{const r=Math.round(n); return (r>0?'+':r<0?'−':'')+Math.abs(r).toLocaleString('en-US');};
+const progOf=key=>{const p=key.split('  ·  '); return p.slice(1).join(' · ')||p[0];};
+
+function renderReadout(R){
+  const dir = R.netChange>0?'up':R.netChange<0?'down':'';
+  const num=document.getElementById('roNum');
+  num.className='num '+dir;
+  num.innerHTML = `<span class="arrow">${R.netChange>0?'▲':R.netChange<0?'▼':'—'}</span>${fmtSigned(R.netChange)}`;
+  document.getElementById('roLabel').textContent=`Net change in "${R.cfg.metric}"`;
+  document.getElementById('roSub').textContent =
+    `${fmt(R.prevTotal)} → ${fmt(R.currTotal)}  ·  ${fmt(R.totalAbs)} total movement across records`;
+  document.getElementById('stChanged').textContent=R.counts.changed;
+  document.getElementById('stAdded').textContent='+'+R.counts.added;
+  document.getElementById('stRemoved').textContent='−'+R.counts.removed;
+  document.getElementById('stDupes').textContent=R.dupesRemoved;
+}
+
+function renderSpotlight(R){
+  const m=R.topMover, el=document.getElementById('spotlight');
+  if(!m){el.style.display='none';return;}
+  el.style.display='flex';
+  const up=m.delta>0;
+  el.innerHTML=`
+    <span class="spot-badge">Biggest mover</span>
+    <div class="spot-main">
+      <div class="t">${progOf(m.key)}</div>
+      <div class="c">${m.channel} · ${up?'gained':'lost'} the most viewers today · ${m.share.toFixed(0)}% of all movement</div>
+    </div>
+    <div class="spot-fig">
+      <div class="pc"><div class="n">${fmt(m.prevVal)}</div><div class="k">Prev</div></div>
+      <div class="to">→</div>
+      <div class="pc"><div class="n">${fmt(m.currVal)}</div><div class="k">Curr</div></div>
+      <div class="dv ${up?'up':'down'}">${fmtSigned(m.delta)}</div>
+    </div>`;
+}
+
+function divergingChart(el,items,labelFn,valFn){
+  const max=Math.max(1,...items.map(i=>Math.abs(valFn(i))));
+  el.innerHTML=items.map(i=>{
+    const v=valFn(i), up=v>=0, w=(Math.abs(v)/max)*50; // half-width max
+    const style=up?`left:50%;width:${w}%`:`right:50%;width:${w}%`;
+    return `<div class="bar-row">
+      <span class="name" title="${labelFn(i)}">${labelFn(i)}</span>
+      <div class="bar-track"><div class="bar-mid"></div><div class="bar-fill ${up?'up':'down'}" style="${style}"></div></div>
+      <span class="bar-val ${up?'up':'down'}">${fmtSigned(v)}</span>
+    </div>`;
+  }).join('');
+}
+
+function renderCharts(R){
+  divergingChart(document.getElementById('chartContrib'),
+    R.contributors.slice(0,8), i=>progOf(i.key), i=>i.delta);
+  divergingChart(document.getElementById('chartChannel'),
+    R.channels.slice(0,8), i=>i.channel, i=>i.net);
+}
+
+function renderTable(){
+  const R=state.result; if(!R) return;
+  const kcols=R.cfg.keyCols;
+  document.getElementById('thead').innerHTML =
+    kcols.map(c=>`<th data-k="col:${c}">${c}</th>`).join('') +
+    `<th class="num" data-k="prevVal">Prev</th><th class="num" data-k="currVal">Curr</th>
+     <th class="num" data-k="delta">Δ</th><th class="num" data-k="pct">Δ %</th><th data-k="status">Status</th>`;
+  const q=state.tfilter, s=(document.getElementById('search').value||'').toLowerCase();
+  let rows=R.recs.filter(r=>q==='all'?true:r.status===q)
+    .filter(r=>!s || r.key.toLowerCase().includes(s) || r.channel.toLowerCase().includes(s));
+  const sk=state.sortKey, sd=state.sortDir;
+  rows.sort((a,b)=>{
+    let av,bv;
+    if(sk.startsWith('col:')){const c=sk.slice(4); av=a.key; bv=b.key;}
+    else if(sk==='pct'){av=pctOf(a); bv=pctOf(b);}
+    else {av=a[sk]; bv=b[sk];}
+    if(typeof av==='string') return sd*av.localeCompare(bv);
+    return sd*((av||0)-(bv||0));
+  });
+  const tb=document.getElementById('tbody');
+  tb.innerHTML=rows.map(r=>{
+    const parts=r.key.split('  ·  ');
+    const cells=kcols.map((c,i)=>`<td>${parts[i]??''}</td>`).join('');
+    const dcls=r.delta>0?'d-up':r.delta<0?'d-down':'d-flat';
+    const pct=pctLabel(r);
+    return `<tr>${cells}
+      <td class="num">${r.status==='added'?'—':fmt(r.prevVal)}</td>
+      <td class="num">${r.status==='removed'?'—':fmt(r.currVal)}</td>
+      <td class="num ${dcls}">${fmtSigned(r.delta)}</td>
+      <td class="num ${dcls}">${pct}</td>
+      <td><span class="pill ${r.status}">${r.status}</span></td></tr>`;
+  }).join('') || `<tr><td colspan="${kcols.length+4}" style="text-align:center;color:var(--muted);padding:26px">No records match.</td></tr>`;
+}
+const pctOf=r=> r.prevVal>0 ? (r.delta/r.prevVal*100) : (r.status==='added'?Infinity:-100);
+function pctLabel(r){
+  if(r.status==='added') return 'new';
+  if(r.status==='removed') return '−100%';
+  if(r.prevVal===0) return '—';
+  const p=r.delta/r.prevVal*100;
+  return (p>0?'+':'')+p.toFixed(1)+'%';
+}
+
+/* ---------- animated console then reveal ---------- */
+const STEPS=[
+  ['Load both exports','matched columns'],
+  ['Remove duplicate rows','deduped'],
+  ['Match records across days','keyed'],
+  ['Compute per-record differences','Δ calculated'],
+  ['Rank top contributors','ranked'],
+  ['Attribute change to channel','resolved'],
+];
+function runConsole(then){
+  const pipe=document.getElementById('pipe');
+  pipe.innerHTML=STEPS.map(s=>`<div class="pstep"><span class="dot"></span><span class="lbl">${s[0]}</span><span class="st"></span></div>`).join('');
+  const nodes=[...pipe.children]; let i=0;
+  (function tick(){
+    if(i>0){nodes[i-1].classList.remove('run');nodes[i-1].classList.add('done');nodes[i-1].querySelector('.st').textContent='✓ '+STEPS[i-1][1];}
+    if(i>=nodes.length){ then(); return; }
+    nodes[i].classList.add('run'); nodes[i].querySelector('.st').textContent='running…';
+    i++; setTimeout(tick,300);
+  })();
+}
+
+/* ---------- F) UI WIRING ----------------------------------------------- */
+function showLoadError(msg){const a=document.getElementById('loadAlert');a.textContent=msg;a.style.display='block';}
+function clearLoadError(){document.getElementById('loadAlert').style.display='none';}
+
+function markLoaded(slot,name,rows){
+  const drop=document.getElementById(slot==='prev'?'dropPrev':'dropCurr');
+  drop.classList.add('loaded');
+  drop.innerHTML=`<span class="tag">${slot==='prev'?'Previous day':'Current day'}</span>
+    <span class="icon">✓</span><span class="fname">${name}</span>
+    <span class="meta">${rows.toLocaleString()} rows loaded</span>`;
+}
+
+function onParsed(slot,name,parsed){
+  if(!parsed.headers.length){showLoadError('That file has no readable columns. Export as CSV or Excel with a header row.');return;}
+  clearLoadError();
+  state[slot]={...parsed,name};
+  markLoaded(slot,name,parsed.rows.length);
+  if(state.prev&&state.curr) buildConfig();
+}
+
+function readFile(slot,file){
+  const name=file.name, ext=name.split('.').pop().toLowerCase();
+  const reader=new FileReader();
+  if(ext==='csv'){ reader.onload=e=>onParsed(slot,name,parseCSV(e.target.result)); reader.readAsText(file); }
+  else if(ext==='xlsx'||ext==='xls'){
+    if(typeof XLSX==='undefined'){showLoadError('Excel support needs the local library (lib/xlsx.full.min.js). Use CSV, or open from the full project folder.');return;}
+    reader.onload=e=>onParsed(slot,name,parseExcel(e.target.result)); reader.readAsArrayBuffer(file);
+  } else showLoadError('Unsupported file type. Please use .csv or .xlsx.');
+}
+
+function buildConfig(){
+  // union of columns from both files, ordered by the current-day file
+  const headers=[...new Set([...state.curr.headers,...state.prev.headers])];
+  const det=detectColumns(headers, [...state.curr.rows,...state.prev.rows]);
+  state.cols=headers; state.numeric=det.numeric; state.text=det.text;
+
+  const metricSel=document.getElementById('metricSel');
+  metricSel.innerHTML=det.numeric.map(h=>`<option>${h}</option>`).join('');
+  metricSel.value=guessMetric(det.numeric,[...state.curr.rows]);
+
+  const chSel=document.getElementById('channelSel');
+  chSel.innerHTML=det.text.map(h=>`<option>${h}</option>`).join('');
+  chSel.value=guessChannel(det.text);
+
+  // default key = all text (dimension) columns, EXCLUDING date columns (dates differ by day!)
+  const defaultKeys=new Set(det.text);
+  const kc=document.getElementById('keyCols');
+  kc.innerHTML=det.text.map(h=>`<span class="keycol ${defaultKeys.has(h)?'on':''}" data-col="${h}">${h}</span>`).join('');
+  kc.querySelectorAll('.keycol').forEach(el=>el.onclick=()=>el.classList.toggle('on'));
+
+  document.getElementById('configNote').textContent=
+    `Detected ${det.numeric.length} numeric and ${det.text.length} text columns` +
+    (det.date.length?`, ${det.date.length} date column excluded from matching.`:'.');
+  document.getElementById('configSection').style.display='block';
+  document.getElementById('configSection').scrollIntoView({behavior:'smooth',block:'start'});
+}
+
+function currentConfig(){
+  const keyCols=[...document.querySelectorAll('#keyCols .keycol.on')].map(el=>el.dataset.col);
+  return { metric:document.getElementById('metricSel').value,
+           channelCol:document.getElementById('channelSel').value,
+           keyCols: keyCols.length?keyCols:[document.getElementById('channelSel').value] };
+}
+
+function run(){
+  const cfg=currentConfig();
+  document.getElementById('consoleSection').style.display='block';
+  document.getElementById('consoleSection').scrollIntoView({behavior:'smooth',block:'start'});
+  runConsole(()=>{
+    const R=runAnalysis(state.prev,state.curr,cfg);
+    state.result=R;
+    renderReadout(R); renderSpotlight(R); renderCharts(R); renderTable();
+    document.getElementById('resultsSection').style.display='block';
+    setTimeout(()=>document.getElementById('resultsSection').scrollIntoView({behavior:'smooth',block:'start'}),150);
+  });
+}
+
+function exportCSV(){
+  const R=state.result; if(!R) return;
+  const kcols=R.cfg.keyCols;
+  const head=[...kcols,'Prev','Curr','Delta','Delta_Pct','Status','Channel'];
+  const lines=[head.join(',')];
+  for(const r of R.recs){
+    const parts=r.key.split('  ·  ');
+    const row=[...kcols.map((c,i)=>csv(parts[i]??'')),
+      r.status==='added'?'':Math.round(r.prevVal),
+      r.status==='removed'?'':Math.round(r.currVal),
+      Math.round(r.delta), pctLabel(r).replace('−','-'), r.status, csv(r.channel)];
+    lines.push(row.join(','));
+  }
+  const blob=new Blob([lines.join('\n')],{type:'text/csv'});
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);
+  a.download='gfk-delta-report.csv'; a.click(); URL.revokeObjectURL(a.href);
+}
+const csv=v=>{v=String(v); return /[",\n]/.test(v)?`"${v.replace(/"/g,'""')}"`:v;};
+
+function reset(){
+  location.reload();
+}
+
+/* ---------- events ---------- */
+document.querySelectorAll('.drop').forEach(d=>{
+  const slot=d.dataset.slot, input=document.getElementById(slot==='prev'?'filePrev':'fileCurr');
+  d.onclick=()=>input.click();
+  d.ondragover=e=>{e.preventDefault();d.classList.add('dragover');};
+  d.ondragleave=()=>d.classList.remove('dragover');
+  d.ondrop=e=>{e.preventDefault();d.classList.remove('dragover');if(e.dataTransfer.files[0])readFile(slot,e.dataTransfer.files[0]);};
+  input.onchange=e=>{if(e.target.files[0])readFile(slot,e.target.files[0]);};
+});
+document.getElementById('sampleBtn').onclick=()=>{
+  onParsed('prev','previous-day.csv (sample)',parseCSV(SAMPLE_PREV));
+  onParsed('curr','current-day.csv (sample)',parseCSV(SAMPLE_CURR));
+};
+document.getElementById('runBtn').onclick=run;
+document.getElementById('exportBtn').onclick=exportCSV;
+document.getElementById('resetBtn').onclick=reset;
+document.getElementById('search').oninput=renderTable;
+document.querySelectorAll('.fchip').forEach(c=>c.onclick=()=>{
+  document.querySelectorAll('.fchip').forEach(x=>x.classList.remove('on'));
+  c.classList.add('on'); state.tfilter=c.dataset.f; renderTable();
+});
+document.getElementById('thead')?.addEventListener('click',e=>{
+  const th=e.target.closest('th'); if(!th)return; const k=th.dataset.k;
+  if(state.sortKey===k) state.sortDir*=-1; else {state.sortKey=k; state.sortDir=-1;}
+  renderTable();
+});
+</script>
+</body>
+</html>

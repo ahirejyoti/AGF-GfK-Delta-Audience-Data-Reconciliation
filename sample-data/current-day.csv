@@ -1,0 +1,20 @@
+Channel,Program,Daypart,Date,Viewers_000,Rating_Pct,Market_Share_Pct
+ARD,Tagesschau,Evening,2026-08-06,4910,7.0,21.6
+ARD,Sportschau,Afternoon,2026-08-06,2075,3.0,14.0
+ARD,Brisant,Daytime,2026-08-06,1360,1.9,13.0
+Das Erste,Tatort,Primetime,2026-08-06,8100,11.5,28.3
+ZDF,heute,Evening,2026-08-06,3990,5.7,18.0
+ZDF,heute-journal,Late,2026-08-06,2610,3.7,17.2
+ZDF,Der Bergdoktor,Primetime,2026-08-06,5250,7.5,19.3
+RTL,RTL Aktuell,Evening,2026-08-06,3050,4.3,13.8
+RTL,GZSZ,Access,2026-08-06,3180,4.5,15.3
+RTL,Bauer sucht Frau,Primetime,2026-08-06,5500,7.9,19.9
+SAT.1,SAT.1 Nachrichten,Evening,2026-08-06,1155,1.6,5.2
+SAT.1,Navy CIS,Primetime,2026-08-06,1590,2.3,5.9
+ProSieben,Galileo,Access,2026-08-06,1495,2.1,7.2
+ProSieben,Galileo,Access,2026-08-06,1495,2.1,7.2
+ProSieben,TV total,Late,2026-08-06,1180,1.7,7.8
+ProSieben,The Voice of Germany,Primetime,2026-08-06,2100,3.0,7.6
+VOX,Das perfekte Dinner,Access,2026-08-06,1265,1.8,6.1
+VOX,Kitchen Impossible,Primetime,2026-08-06,1350,1.9,4.9
+RTLZWEI,Berlin - Tag & Nacht,Access,2026-08-06,845,1.2,4.0
